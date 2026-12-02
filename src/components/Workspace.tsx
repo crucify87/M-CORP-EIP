@@ -1,11 +1,17 @@
+import { PortalNavigation } from './PortalNavigation';
+import { EmployeeEvaluations } from './EmployeeEvaluations';
+import { DateRangeFilter } from './DateRangeFilter';
+import { matchesDateRange } from '../dateRange';
+import { leaveTypes } from '../records';
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, Building2, CalendarDays, Ellipsis, House, LogOut, Plus, Search } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Ellipsis, LogOut, Plus, Search } from 'lucide-react';
 import { addDoc, collection, doc, onSnapshot, runTransaction, serverTimestamp,
   type Firestore, type Timestamp } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import { approvalActions, getModuleMetrics, isApprovalModule, isFinalReview, localDate, manages, moduleIcons, moduleKeys, moduleRecords, modules,
+import { approvalActions, getModuleMetrics, isApprovalModule, isFinalReview, localDate, manages, moduleKeys, moduleRecords, modules,
   type Employee, type ModuleKey, type RecordFields } from '../records';
 import { Dashboard } from './Dashboard';
+import { CompanyHome } from './CompanyHome';
 import { AttendanceSheet } from './AttendanceSheet';
 import { LeaveCalendar } from './LeaveCalendar';
 
@@ -25,7 +31,6 @@ const clockFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 const restricted = (module: ModuleKey) => module === 'sales' || module === 'inventory';
-const navLabels = { approvals: '결재', attendance: '인사', leave: '휴가', accounting: '회계', sales: '영업', inventory: '더보기' };
 const titles = { approvals: '결재 진행함', attendance: '인사·근태', leave: '근태·휴가 관리',
   accounting: '회계·비용 관리', sales: '영업 실적 및 수주 파이프라인', inventory: '재고·물류/창고관제' };
 const formLabels = { approvals: '결재 요청', attendance: '오늘의 출퇴근', leave: '휴가 신청',
@@ -34,46 +39,32 @@ const formLabels = { approvals: '결재 요청', attendance: '오늘의 출퇴�
 export function Workspace({ user, employee, db, onLogout }: {
   user: User; employee: Employee; db: Firestore; onLogout: () => Promise<void>;
 }) {
-  const [selected, setSelected] = useState<ModuleKey | 'home'>('home');
+  const [selected, setSelected] = useState<ModuleKey | 'home' | 'dashboard'>(() => new URLSearchParams(window.location.search).get('section') === 'evaluations' ? 'attendance' : 'home');
   const [logoutError, setLogoutError] = useState(false);
   const visibleModules = moduleKeys.filter(module => !restricted(module) || manages(employee.role, module));
-  const module = selected !== 'home' && visibleModules.includes(selected) ? selected : 'home';
+  const module = selected === 'home' || selected === 'dashboard' ? selected : visibleModules.includes(selected) ? selected : 'home';
 
-  const tab = module === 'leave' ? 'attendance' : module;
-  function navigate(key: ModuleKey | 'home') {
+  function navigate(key: ModuleKey | 'home' | 'dashboard') {
     setSelected(key);
     window.scrollTo(0, 0);
   }
   return <div className="portal workspace-shell">
       <header className="portal-header">
         <div className="flex min-w-0 items-center gap-2">
-          {module === 'leave' && <button type="button" aria-label="인사·근태로 돌아가기" className="icon-button" onClick={() => navigate('attendance')}><ArrowLeft size={18} /></button>}
-          <span className="workspace-brand"><Building2 size={19} aria-hidden /></span>
-          <span className="font-bold tracking-tight">M CORP EIP</span>
+          {module === 'leave' && <button type="button" aria-label="인사·근태로 돌아가기" className="icon-button" onClick={() => navigate('attendance')}><ArrowLeft size={24} /></button>}
+          <button type="button" className="workspace-brand" aria-label="페이지 새로고침" title="페이지 새로고침" onClick={() => window.location.reload()}><img src="/mce-app-icon.png" alt="" width="60" height="60" /></button>
+          <span className="font-bold tracking-tight">M CORP<span className="brand-divider">/</span><span className="brand-subtitle">EIP</span></span>
         </div>
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate rounded-full bg-[#e7ebfa] px-3 py-1 text-xs font-semibold text-[#102a7f]">{employee.name}</span>
+          <span className="truncate rounded-full bg-blue-50 px-4 py-1.5 text-lg font-semibold text-blue-800">{employee.name}</span>
           <button type="button" aria-label="로그아웃" className="icon-button" onClick={() => {
             void onLogout().catch(() => setLogoutError(true));
-          }}><LogOut size={18} /></button>
+          }}><LogOut size={24} /></button>
         </div>
       </header>
-      <nav aria-label="업무 메뉴" className="portal-nav">
-        <button type="button" aria-current={tab === 'home' ? 'page' : undefined} onClick={() => navigate('home')}>
-          <House className="size-5" aria-hidden /> 홈
-        </button>
-        {visibleModules.map(key => {
-          const Icon = moduleIcons[key];
-          return <button key={key} type="button" className={key === 'leave' ? 'desktop-nav-item' : undefined}
-            aria-current={(module === 'leave' ? key === 'leave' : tab === key) ? 'page' : undefined}
-            data-mobile-current={tab === key || undefined}
-            onClick={() => navigate(key)}>
-            <Icon className="size-5" aria-hidden /> {navLabels[key]}
-          </button>;
-        })}
-      </nav>
+      <PortalNavigation current={module} visibleModules={visibleModules} navigate={navigate}/>
       {logoutError && <p role="alert" className="px-5 pt-3 text-red-700">로그아웃에 실패했습니다.</p>}
-      {module === 'home'
+      {module === 'home' ? <CompanyHome db={db} uid={user.uid} canEdit={employee.role === 'admin'}/> : module === 'dashboard'
         ? <Dashboard key={employee.role} db={db} uid={user.uid} role={employee.role} categories={visibleModules} navigate={navigate} />
         : <Records key={`${module}:${employee.role}`} module={module} uid={user.uid} name={employee.name} db={db}
             employee={employee} navigate={navigate} />}
@@ -93,6 +84,7 @@ function Records({ module, uid, name, db, employee, navigate }: {
   const [editing, setEditing] = useState<string | null>(null);
   const [filter, setFilter] = useState(module === 'approvals' ? modules.approvals.states[0] : '');
   const [search, setSearch] = useState('');
+  const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const [showForm, setShowForm] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [leaveDates, setLeaveDates] = useState({ start: localDate(), end: localDate(), pickingEnd: false });
@@ -198,7 +190,7 @@ function Records({ module, uid, name, db, employee, navigate }: {
     ((attendance.status === '퇴근' ? attendance.updatedAt?.toMillis() ?? now : now) - attendance.createdAt.toMillis()) / 60_000,
   )) : 0;
   const unavailable = busy || loading || readError;
-  const matching = rows.filter(row => (!filter || row.status === filter
+  const matching = rows.filter(row => matchesDateRange(row, dateRange) && (!filter || row.status === filter
     || (approvalModule && filter === definition.states[0] && isFinalReview(row.status))) &&
     `${row.title} ${row.details} ${row.ownerName}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const metrics = getModuleMetrics(module, rows, today);
@@ -220,7 +212,7 @@ function Records({ module, uid, name, db, employee, navigate }: {
     {module !== 'attendance' && module !== 'approvals' && <div className="metric-grid mb-4">
       {metrics.map(([label, value]) => <div key={label} className="panel">
         <p className="text-xs text-slate-600">{label}</p>
-        <p className="mt-2 break-words text-xl font-bold tabular-nums text-[#102a7f]">{unavailable && !busy ? '—' : value}</p>
+        <p className="mt-2 break-words text-xl font-bold tabular-nums text-blue-800">{unavailable && !busy ? '—' : value}</p>
       </div>)}
     </div>}
     {module === 'leave' && <LeaveCalendar today={today} start={leaveDates.start} end={leaveDates.end} entries={rows} onSelect={day => {
@@ -237,10 +229,10 @@ function Records({ module, uid, name, db, employee, navigate }: {
             <p className="mt-2 text-sm text-slate-600">{today}</p>
           </div>
           <div className="text-right"><p className="text-2xl font-bold tabular-nums">{clockFormat.format(now)}</p>
-            {attendance?.createdAt && <p className="text-sm text-[#173895]">출근 기록 {clockFormat.format(attendance.createdAt.toDate())}</p>}
+            {attendance?.createdAt && <p className="text-sm text-blue-700">출근 기록 {clockFormat.format(attendance.createdAt.toDate())}</p>}
           </div>
         </div>
-        {attendance?.createdAt && <p className="border-t border-slate-200 pt-3 text-sm">오늘 경과 시간 <strong className="float-right text-[#173895]">{Math.floor(minutes / 60)}시간 {minutes % 60}분</strong></p>}
+        {attendance?.createdAt && <p className="border-t border-slate-200 pt-3 text-sm">오늘 경과 시간 <strong className="float-right text-blue-700">{Math.floor(minutes / 60)}시간 {minutes % 60}분</strong></p>}
         <div className="grid grid-cols-2 gap-2">
         <button className="primary" disabled={unavailable || !!attendance} onClick={() => {
           void save(() => create({ title: '출근', details: '', date: today, endDate: '', value: 0, status: '근무 중' }, `${uid}_${today}`), '출근을 기록했습니다.');
@@ -250,11 +242,10 @@ function Records({ module, uid, name, db, employee, navigate }: {
         }}>퇴근하기</button>
         </div>
       </div> : <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
-        <label>{definition.title}<input className="field" name="title" list={module === 'leave' ? 'leave-types' : undefined}
-          required maxLength={module === 'inventory' ? 64 : 120} /></label>
-        {module === 'leave' && <datalist id="leave-types">
-          <option value="월차" /><option value="연차" /><option value="반차" /><option value="조퇴" />
-        </datalist>}
+        {module === 'leave' ? <label>휴가 유형<select className="field" name="title" defaultValue="" required disabled={unavailable}>
+          <option value="" disabled>휴가 유형을 선택해 주세요</option>
+          {leaveTypes.map(type => <option key={type} value={type}>{type}</option>)}
+        </select></label> : <label>{definition.title}<input className="field" name="title" required maxLength={module === 'inventory' ? 64 : 120} /></label>}
         {definition.value && <label>{definition.value}<input className="field" type="number" name="value" min={module === 'accounting' ? 1 : 0} max="1000000000000" required /></label>}
         {module === 'leave' ? <>
           <label>휴가 시작일<input className="field" type="date" name="date" value={leaveDates.start}
@@ -267,8 +258,9 @@ function Records({ module, uid, name, db, employee, navigate }: {
       </form>}
     </section>}
     {module === 'attendance' && <div className="metric-grid mb-4">
-      {metrics.map(([label, value]) => <div key={label} className="panel"><p className="text-xs text-slate-600">{label}</p><p className="mt-2 text-xl font-bold text-[#102a7f]">{loading || readError ? '—' : value}</p></div>)}
+      {metrics.map(([label, value]) => <div key={label} className="panel"><p className="text-xs text-slate-600">{label}</p><p className="mt-2 text-xl font-bold text-blue-800">{loading || readError ? '—' : value}</p></div>)}
     </div>}
+    {module === 'attendance' && <EmployeeEvaluations db={db} today={today} actor={{uid, name}}/>}
     {module === 'attendance' && <AttendanceSheet db={db} uid={uid} employee={employee} today={today}
       canManage={canManage} rows={rows} loading={loading} readError={readError} />}
     <section className={module === 'approvals' || operationsList ? 'panel approval-list' : 'mt-5'}>
@@ -276,12 +268,13 @@ function Records({ module, uid, name, db, employee, navigate }: {
         approvals: '결재 진행함', attendance: '근태 현황', leave: '휴가 신청 및 결재 이력',
         accounting: '최근 경비 내역', sales: '최근 주요 수주 및 견적 현황', inventory: '품목별 재고',
       }[module]} <span className="ml-1 text-xs font-medium text-slate-600">총 {matching.length}건</span></h2>
+      <DateRangeFilter value={dateRange} onChange={setDateRange}/>
       {definition.states.length > 1 && <div className="status-tabs mb-3" aria-label="상태 필터">
         {(module === 'approvals' ? [...definition.states, ''] : filters).map(status => <button type="button" key={status} aria-pressed={filter === status}
           onClick={() => setFilter(status)}>{status === '대기' ? '승인 대기' : status || '전체'}{module === 'sales' && status && ` ${rows.filter(row => row.status === status).length}`}</button>)}
       </div>}
       {loading && <p className="mt-3 text-sm text-slate-600">불러오는 중…</p>}
-      {!loading && !readError && matching.length === 0 && <p className="panel text-sm text-slate-600">{filter || search ? '조건에 맞는 기록이 없습니다.' : '등록된 기록이 없습니다.'}</p>}
+      {!loading && !readError && matching.length === 0 && <p className="panel text-sm text-slate-600">{filter || search || dateRange.start || dateRange.end ? '조건에 맞는 기록이 없습니다.' : '등록된 기록이 없습니다.'}</p>}
       {operationsList && matching.length > 0 && <div aria-hidden className="operation-columns hidden rounded-lg bg-slate-50 py-2 text-xs font-semibold text-slate-600 md:grid">
         <span>항목</span><span className="text-right">{definition.value}</span><span className="text-right">작업</span>
       </div>}

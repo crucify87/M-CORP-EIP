@@ -3,9 +3,24 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { LoginView } from './components/LoginView';
 import { auth } from './firebase';
 
+const publicMode = import.meta.env.VITE_PUBLIC_MODE === 'true';
+const PublicPortal = lazy(() => import('./components/PublicPortal'));
+
 const SignedInPortal = lazy(() => import('./components/SignedInPortal'));
 
+const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
+const DesignPreview = import.meta.env.DEV || demoMode ? lazy(() => import('./components/DesignPreview')) : null;
+
 export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  if (publicMode && !params.has('login')) return <Suspense fallback={<PortalStatus message="회사 포털을 불러오는 중…" />}><PublicPortal /></Suspense>;
+  if (DesignPreview && ((demoMode && !params.has('login')) || (import.meta.env.DEV && params.has('design-preview')))) {
+    return <Suspense fallback={null}><DesignPreview /></Suspense>;
+  }
+  return <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
   const [user, setUser] = useState<User | null>();
   const [error, setError] = useState('');
 

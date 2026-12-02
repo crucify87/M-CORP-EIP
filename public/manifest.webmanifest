@@ -1,0 +1,13 @@
+{
+  "name": "M CORP EIP · 사내 업무 포털",
+  "short_name": "M CORP EIP",
+  "lang": "ko",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/mce-icon-256-v2.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
+    { "src": "/mce-app-icon.png?v=2", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
+  ]
+}

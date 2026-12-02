@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+
 import { onSnapshot, type Firestore } from 'firebase/firestore';
 import { getModuleMetrics, localDate, manages, moduleIcons, moduleRecords, modules,
   type ModuleKey, type RecordFields, type Role } from '../records';
 import { CompanyNotices } from './CompanyNotices';
 
-export function Dashboard({ db, uid, role, categories, navigate }: {
-  db: Firestore; uid: string; role: Role; categories: ModuleKey[]; navigate: (module: ModuleKey) => void;
+export function Dashboard({ db, uid, role, categories, navigate, readOnly = false }: {
+  db: Firestore; uid: string; role: Role; categories: ModuleKey[]; navigate: (module: ModuleKey) => void; readOnly?: boolean;
 }) {
   const [today, setToday] = useState(localDate);
 
@@ -20,16 +20,16 @@ export function Dashboard({ db, uid, role, categories, navigate }: {
   const dateLabel = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'long', timeZone: 'Asia/Seoul' })
     .format(new Date(today + 'T00:00:00+09:00'));
 
-  return <main className="portal-content">
-    <div className="mb-7">
+  return <main className="portal-content dashboard-page">
+    <div className="dashboard-hero">
       <time dateTime={today} className="text-sm font-medium text-slate-600">{dateLabel}</time>
-      <h1 className="mt-1.5 text-3xl font-bold tracking-tight sm:text-4xl">오늘의 업무</h1>
+      <h1>오늘의 업무</h1><p className="hero-description">더 간결하게 연결되는, 우리의 일상.</p><div className="hero-art" aria-hidden="true"><span /><span /><span /></div>
     </div>
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[1.22fr_1fr_1fr]">
+    <div className="section-heading"><h2>나의 업무 한눈에</h2><span>MY WORKSPACE</span></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[1.22fr_1fr_1fr]">
       {priority.map(module => <CategoryCard key={module} db={db} uid={uid} module={module}
         canManage={manages(role, module)} today={today} open={() => navigate(module)} />)}
     </div>
-    <CompanyNotices db={db} uid={uid} canManage={role === 'admin'} />
+    <CompanyNotices db={db} uid={uid} canManage={!readOnly && role === 'admin'} />
     {operations.length > 0 && <section className="mt-9">
       <h2 className="mb-4 text-lg font-bold tracking-tight">업무 현황</h2>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -57,12 +57,11 @@ function CategoryCard({ db, uid, module, canManage, today, open }: {
     () => setRecords('error'),
   ), [db, module, uid, canManage]);
 
-  return <section className={`panel min-w-0 ${approvals ? 'dashboard-approvals' : ''}`}>
+  return <section className={`panel category-card min-w-0 ${approvals ? 'dashboard-approvals' : ''}`}>
     <h2>
-      <button type="button" onClick={open} className="dashboard-link">
-        <span className="dashboard-icon"><Icon size={18} aria-hidden /></span>
+      <button type="button" onClick={open} className="dashboard-link" aria-label={`${modules[module].label} 화면으로 이동`}>
+        <span className="dashboard-icon"><Icon size={22} aria-hidden /></span>
         {approvals ? '결재 대기함' : module === 'attendance' ? '오늘의 근태' : module === 'leave' ? '휴가 현황' : modules[module].label}
-        <ArrowUpRight size={17} className="ml-auto shrink-0 opacity-75" aria-hidden />
       </button>
     </h2>
     {metrics
@@ -70,7 +69,7 @@ function CategoryCard({ db, uid, module, canManage, today, open }: {
           {metrics.map(([label, value], index) =>
             <div key={label} className={index === 0 ? 'dashboard-key-metric' : 'dashboard-detail'}>
               <dt>{label}</dt>
-              <dd>{value}{approvals && index === 0 && <span className="ml-1 text-base font-medium">건</span>}</dd>
+              <dd>{value}{approvals && index === 0 && <span className="dashboard-metric-unit ml-1 font-medium">건</span>}</dd>
             </div>)}
         </dl>
       : <p className="mt-4 text-sm opacity-80" role="status">

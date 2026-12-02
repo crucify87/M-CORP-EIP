@@ -135,10 +135,10 @@ export function LoginView({ auth }: { auth: Auth }) {
   const submitLabel = phoneLogin ? (confirmation ? '인증번호 확인' : '인증번호 보내기')
     : { login: '로그인', signup: '계정 만들기', reset: '재설정 메일 보내기', phone: '인증번호 보내기' }[mode];
 
-  return <div className="min-h-screen bg-[#f5f7f9]">
-    <header className="portal-header"><span className="flex items-center gap-2 font-bold"><Building2 size={22} aria-hidden /> EIP Portal</span></header>
+  return <div className="login-page min-h-screen">
+    <header className="portal-header"><span className="flex items-center gap-2 font-bold"><Building2 size={32} aria-hidden /> EIP Portal</span></header>
     <main className="mx-auto max-w-xl px-5 py-8 sm:py-12">
-      <ShieldCheck className="mb-5 size-14 rounded-xl border border-[#c5cdeb] bg-[#e7ebfa] p-3 text-[#173895]" aria-hidden />
+      <ShieldCheck className="mb-5 size-14 rounded-xl border border-blue-200 bg-blue-50 p-3 text-blue-700" aria-hidden />
       <h1 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">{mode === 'login' ? 'M CORP EIP' : title}</h1>
       {mode === 'login' && <p className="mt-2 text-sm text-slate-600">사내 계정으로 로그인해 주세요.</p>}
       {mode === 'signup' && <p className="mt-2 text-sm text-slate-600">업무 포털을 이용하려면 가입 후 사내 관리자의 승인이 필요합니다.</p>}

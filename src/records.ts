@@ -1,6 +1,8 @@
 import { CalendarDays, ClipboardCheck, Clock3, Landmark, Package, TrendingUp } from 'lucide-react';
 import { collection, query, where, type Firestore } from 'firebase/firestore';
 
+export const leaveTypes: readonly string[] = ['연차', '월차', '반차', '조퇴', '병가', '공가', '경조휴가', '대체휴가', '무급휴가', '기타'];
+
 export const moduleKeys = ['approvals', 'attendance', 'leave', 'accounting', 'sales', 'inventory'] as const;
 export const moduleIcons = { approvals: ClipboardCheck, attendance: Clock3, leave: CalendarDays,
   accounting: Landmark, sales: TrendingUp, inventory: Package };

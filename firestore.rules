@@ -1,6 +1,8 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Temporary public read access. Set false and redeploy to restore authenticated reads.
+    function publicRead() { return true; }
     function signedIn() { return request.auth != null; }
     function profile() {
       return get(/databases/$(database)/documents/employees/$(request.auth.uid)).data;
@@ -12,7 +14,9 @@ service cloud.firestore {
       let parts = date.split('-');
       return timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
     }
-    function validRecord(row) {
+    function publicWrite() { return true; }
+    function validRecord(row) { return validRecordFor(row, request.auth.uid); }
+    function validRecordFor(row, actor) {
       return row.keys().hasAll(['owner', 'ownerName', 'title', 'details', 'date', 'endDate', 'value', 'status',
         'createdAt', 'updatedAt', 'updatedBy'])
         && row.keys().hasOnly(['owner', 'ownerName', 'title', 'details', 'date', 'endDate', 'value', 'status',
@@ -23,7 +27,13 @@ service cloud.firestore {
         && row.endDate is string && (row.endDate == '' ||
           (row.endDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && row.endDate >= row.date))
         && row.value is int && row.value >= 0 && row.value <= 1000000000000
-        && row.updatedAt == request.time && row.updatedBy == request.auth.uid;
+        && row.updatedAt == request.time && row.updatedBy == actor;
+    }
+    function publicRecord(states) {
+      let row = request.resource.data;
+      return publicWrite() && validRecordFor(row, 'public')
+        && row.owner is string && row.ownerName is string && row.ownerName.size() > 0 && row.ownerName.size() <= 120
+        && row.status in states && row.createdAt is timestamp;
     }
     function createRecord(status) {
       let row = request.resource.data;
@@ -43,6 +53,147 @@ service cloud.firestore {
           || changeStatus('팀장 반려', [approved, '반려'])));
     }
 
+    function companySection(id) { return id in ['introduction', 'history', 'organization', 'finance']; }
+    function companyText(value) { return value is string && value.size() <= 2000; }
+    function validCompanyFields(id, fields) {
+      return fields is map && (
+        (id == 'introduction' && fields.keys().hasAll(['companyName','ceo','founded','business','address','phone'])
+          && fields.keys().hasOnly(['companyName','ceo','founded','business','address','phone'])
+          && companyText(fields.companyName) && companyText(fields.ceo) && companyText(fields.founded)
+          && companyText(fields.business) && companyText(fields.address) && companyText(fields.phone))
+        || (id == 'finance' && fields.keys().hasAll(['year','unit','revenue','profit','assets','liabilities'])
+          && fields.keys().hasOnly(['year','unit','revenue','profit','assets','liabilities'])
+          && companyText(fields.year) && companyText(fields.unit) && companyText(fields.revenue)
+          && companyText(fields.profit) && companyText(fields.assets) && companyText(fields.liabilities))
+        || (id in ['history','organization'] && fields.size() == 0));
+    }
+    function validCompanyAttachment(id, section) {
+      let file = getAfter(/databases/$(database)/documents/companyFiles/$(id)).data;
+      return file.status == 'published' && file.sectionId == section;
+    }
+    function publicCompanyFile(file, id) {
+      return (publicRead() || active()) && file.status == 'published'
+        && id in get(/databases/$(database)/documents/companyContent/$(file.sectionId)).data.attachments;
+    }
+    match /companyContent/{section} {
+      allow read: if publicRead() || active();
+      allow create, update: if manager('admin') && companySection(section)
+        && request.resource.data.keys().hasAll(['body','fields','attachments','updatedAt','updatedBy'])
+        && request.resource.data.keys().hasOnly(['body','fields','attachments','updatedAt','updatedBy'])
+        && request.resource.data.body is string && request.resource.data.body.size() <= 20000
+        && validCompanyFields(section, request.resource.data.fields)
+        && request.resource.data.attachments is list && request.resource.data.attachments.size() <= 5
+        && (request.resource.data.attachments.size() < 1 || validCompanyAttachment(request.resource.data.attachments[0],section))
+        && (request.resource.data.attachments.size() < 2 || validCompanyAttachment(request.resource.data.attachments[1],section))
+        && (request.resource.data.attachments.size() < 3 || validCompanyAttachment(request.resource.data.attachments[2],section))
+        && (request.resource.data.attachments.size() < 4 || validCompanyAttachment(request.resource.data.attachments[3],section))
+        && (request.resource.data.attachments.size() < 5 || validCompanyAttachment(request.resource.data.attachments[4],section))
+        && request.resource.data.updatedAt == request.time && request.resource.data.updatedBy == request.auth.uid;
+    }
+    match /companyFiles/{fileId} {
+      allow get: if manager('admin') || publicCompanyFile(resource.data,fileId);
+      allow create: if manager('admin')
+        && request.resource.data.keys().hasAll(['name','size','mime','sectionId','chunkCount','status','createdBy','createdAt'])
+        && request.resource.data.keys().hasOnly(['name','size','mime','sectionId','chunkCount','status','createdBy','createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 240
+        && request.resource.data.size is int && request.resource.data.size > 0 && request.resource.data.size <= 5242880
+        && request.resource.data.mime in ['image/png','image/jpeg','image/webp','image/gif','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.ms-excel','text/csv']
+        && companySection(request.resource.data.sectionId)
+        && request.resource.data.chunkCount == int((request.resource.data.size + 262143) / 262144)
+        && request.resource.data.status == 'staged' && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow update: if manager('admin') && resource.data.status == 'staged'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'published'
+        && fileId in getAfter(/databases/$(database)/documents/companyContent/$(resource.data.sectionId)).data.attachments;
+      allow delete: if manager('admin') && resource.data.status == 'staged';
+      match /chunks/{chunkId} {
+        allow read: if manager('admin') || publicCompanyFile(get(/databases/$(database)/documents/companyFiles/$(fileId)).data,fileId);
+        allow create: if manager('admin')
+          && getAfter(/databases/$(database)/documents/companyFiles/$(fileId)).data.status == 'staged'
+          && request.resource.data.keys().hasAll(['index','data']) && request.resource.data.keys().hasOnly(['index','data'])
+          && request.resource.data.index is int && request.resource.data.index >= 0
+          && request.resource.data.index < getAfter(/databases/$(database)/documents/companyFiles/$(fileId)).data.chunkCount
+          && chunkId == string(request.resource.data.index)
+          && request.resource.data.data is bytes && request.resource.data.data.size() > 0 && request.resource.data.data.size() <= 262144;
+        allow delete: if manager('admin') && get(/databases/$(database)/documents/companyFiles/$(fileId)).data.status == 'staged';
+      }
+    }
+    function evaluationScore(value) { return value is int && value >= 1 && value <= 5; }
+    function evaluationNote(value) { return value is string && value.size() <= 4000; }
+    function validEvaluation(row) {
+      let scores = row.scores;
+      return row.keys().hasAll(['targetId', 'targetName', 'period', 'evaluatorUid', 'evaluatorName',
+          'scores', 'performance', 'competency', 'attitude', 'overall', 'multiRater', 'relationship', 'multiComment', 'createdAt', 'updatedAt'])
+        && row.keys().hasOnly(['targetId', 'targetName', 'period', 'evaluatorUid', 'evaluatorName',
+          'scores', 'performance', 'competency', 'attitude', 'overall', 'multiRater', 'relationship', 'multiComment', 'createdAt', 'updatedAt'])
+        && row.evaluatorUid == request.auth.uid && row.evaluatorName == profile().name
+        && row.targetId is string && row.targetId.size() > 0 && row.targetId.size() <= 1500
+        && row.targetName is string && row.targetName.size() > 0 && row.targetName.size() <= 120
+        && get(/databases/$(database)/documents/personnelProfiles/$(row.targetId)).data.ownerName == row.targetName
+        && row.period is string && row.period.size() > 0 && row.period.size() <= 80
+        && scores is map
+        && scores.keys().hasAll(['goals', 'quality', 'efficiency', 'expertise', 'problemSolving', 'collaboration', 'initiative', 'responsibility', 'innovation', 'discipline', 'values'])
+        && scores.keys().hasOnly(['goals', 'quality', 'efficiency', 'expertise', 'problemSolving', 'collaboration', 'initiative', 'responsibility', 'innovation', 'discipline', 'values', 'leadership'])
+        && evaluationScore(scores.goals) && evaluationScore(scores.quality) && evaluationScore(scores.efficiency)
+        && evaluationScore(scores.expertise) && evaluationScore(scores.problemSolving) && evaluationScore(scores.collaboration)
+        && evaluationScore(scores.initiative) && evaluationScore(scores.responsibility) && evaluationScore(scores.innovation)
+        && evaluationScore(scores.discipline) && evaluationScore(scores.values)
+        && (!('leadership' in scores) || evaluationScore(scores.leadership))
+        && evaluationNote(row.performance) && evaluationNote(row.competency) && evaluationNote(row.attitude)
+        && evaluationNote(row.overall) && row.overall.size() > 0 && evaluationNote(row.multiComment)
+        && row.multiRater is bool && row.relationship is string
+        && ((row.multiRater && row.relationship in ['상사', '동료', '부하', '고객(내부 고객)', '자기평가'])
+          || (!row.multiRater && row.relationship == '' && row.multiComment == ''))
+        && row.updatedAt == request.time;
+    }
+    match /employeeEvaluations/{id} {
+      allow read: if active();
+      allow create: if active() && validEvaluation(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if active() && resource.data.evaluatorUid == request.auth.uid
+        && validEvaluation(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.targetId == resource.data.targetId
+        && request.resource.data.targetName == resource.data.targetName
+        && request.resource.data.period == resource.data.period;
+    }
+    match /personnelProfiles/{id} {
+      allow read: if publicRead();
+      allow create, update: if publicWrite()
+        && request.resource.data.keys().hasAll(['ownerName', 'hireDate', 'annualDaysPerYear', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasOnly(['ownerName', 'hireDate', 'annualDaysPerYear', 'updatedAt', 'updatedBy'])
+        && request.resource.data.ownerName is string
+        && request.resource.data.ownerName.size() > 0 && request.resource.data.ownerName.size() <= 120
+        && request.resource.data.hireDate is string
+        && request.resource.data.hireDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.hireDate >= '1900-01-01'
+        && dateStamp(request.resource.data.hireDate) <= (request.time + duration.value(9, 'h')).date()
+        && request.resource.data.annualDaysPerYear is number
+        && request.resource.data.annualDaysPerYear >= 0 && request.resource.data.annualDaysPerYear <= 365
+        && request.resource.data.annualDaysPerYear * 2 == int(request.resource.data.annualDaysPerYear * 2)
+        && request.resource.data.updatedAt == request.time && request.resource.data.updatedBy == 'public'
+        && (request.method == 'create' || request.resource.data.ownerName == resource.data.ownerName);
+    }
+    match /leaveAdjustments/{id} {
+      allow read: if publicRead() || manager('manager');
+      allow create: if publicWrite()
+        && request.resource.data.keys().hasOnly(['ownerName', 'annual', 'monthly', 'reason', 'date', 'createdAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['ownerName', 'annual', 'monthly', 'reason', 'date', 'createdAt', 'updatedBy'])
+        && request.resource.data.ownerName is string
+        && request.resource.data.ownerName.size() > 0 && request.resource.data.ownerName.size() <= 120
+        && request.resource.data.annual is number && request.resource.data.monthly is number
+        && request.resource.data.annual >= -10000 && request.resource.data.annual <= 10000
+        && request.resource.data.monthly >= -10000 && request.resource.data.monthly <= 10000
+        && ((request.resource.data.annual != 0 && request.resource.data.monthly == 0)
+          || (request.resource.data.monthly != 0 && request.resource.data.annual == 0))
+        && request.resource.data.annual * 2 == int(request.resource.data.annual * 2)
+        && request.resource.data.monthly * 2 == int(request.resource.data.monthly * 2)
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0 && request.resource.data.reason.size() <= 500
+        && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.createdAt == request.time && request.resource.data.updatedBy == 'public';
+    }
     match /employees/{uid} {
       allow get: if (signedIn() && request.auth.uid == uid) || (manager('admin') && resource.data.active == true);
       allow list: if manager('manager') && resource.data.active == true;
@@ -54,6 +205,13 @@ service cloud.firestore {
         && request.resource.data.monthlyDays >= 0 && request.resource.data.monthlyDays <= 10000;
     }
     match /notices/{id} {
+      allow create: if publicWrite()
+        && request.resource.data.keys().hasOnly(['title', 'body', 'createdBy', 'createdAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120
+        && request.resource.data.body is string && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 4000
+        && request.resource.data.createdBy == 'public' && request.resource.data.createdAt == request.time;
+      allow delete: if publicWrite();
+      allow read: if publicRead();
       allow read: if active();
       allow create: if manager('admin')
         && request.resource.data.keys().hasOnly(['title', 'body', 'createdBy', 'createdAt'])
@@ -66,24 +224,40 @@ service cloud.firestore {
       allow delete: if manager('admin');
     }
     match /approvals/{id} {
+      allow create: if publicRecord(['대기','승인','반려','팀장 승인','팀장 반려']) && request.resource.data.owner == 'public' && request.resource.data.createdAt == request.time && request.resource.data.status == ['대기','승인','반려','팀장 승인','팀장 반려'][0];
+      allow update: if publicRecord(['대기','승인','반려','팀장 승인','팀장 반려']) && request.resource.data.owner == resource.data.owner && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if publicWrite();
+      allow read: if publicRead();
       allow read: if active() && (mine(resource.data) || manager('manager'));
       allow create: if createRecord('대기');
       allow update: if active() && review('대기', '승인');
       allow delete: if manager('admin') && resource.data.status in ['승인', '반려'];
     }
     match /leave/{id} {
+      allow create: if publicRecord(['대기','승인','반려','팀장 승인','팀장 반려']) && request.resource.data.owner == 'public' && request.resource.data.createdAt == request.time && request.resource.data.status == ['대기','승인','반려','팀장 승인','팀장 반려'][0];
+      allow update: if publicRecord(['대기','승인','반려','팀장 승인','팀장 반려']) && request.resource.data.owner == resource.data.owner && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if publicWrite();
+      allow read: if publicRead();
       allow read: if active() && (mine(resource.data) || manager('manager'));
       allow create: if createRecord('대기') && request.resource.data.endDate != '';
       allow update: if active() && review('대기', '승인');
       allow delete: if manager('admin') && resource.data.status in ['승인', '반려'];
     }
     match /accounting/{id} {
+      allow create: if publicRecord(['정산 대기','정산 완료','반려','팀장 승인','팀장 반려']) && request.resource.data.owner == 'public' && request.resource.data.createdAt == request.time && request.resource.data.status == ['정산 대기','정산 완료','반려','팀장 승인','팀장 반려'][0];
+      allow update: if publicRecord(['정산 대기','정산 완료','반려','팀장 승인','팀장 반려']) && request.resource.data.owner == resource.data.owner && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if publicWrite();
+      allow read: if publicRead();
       allow read: if active() && (mine(resource.data) || profile().role in ['finance', 'manager', 'admin']);
       allow create: if createRecord('정산 대기') && request.resource.data.value > 0;
       allow update: if active() && review('정산 대기', '정산 완료');
       allow delete: if manager('admin') && resource.data.status in ['정산 완료', '반려'];
     }
     match /sales/{id} {
+      allow create: if publicRecord(['문의','견적','수주','종료']) && request.resource.data.owner == 'public' && request.resource.data.createdAt == request.time && request.resource.data.status == ['문의','견적','수주','종료'][0];
+      allow update: if publicRecord(['문의','견적','수주','종료']) && request.resource.data.owner == resource.data.owner && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if publicWrite();
+      allow read: if publicRead();
       allow read: if manager('sales');
       allow create: if manager('sales') && createRecord('문의');
       allow update: if manager('sales') && validRecord(request.resource.data)
@@ -93,6 +267,10 @@ service cloud.firestore {
           || (resource.data.status == '수주' && request.resource.data.status == '종료'));
     }
     match /inventory/{id} {
+      allow create: if publicRecord(['관리 중']) && request.resource.data.owner == 'public' && request.resource.data.createdAt == request.time && request.resource.data.status == ['관리 중'][0];
+      allow update: if publicRecord(['관리 중']) && request.resource.data.owner == resource.data.owner && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if publicWrite();
+      allow read: if publicRead();
       allow read: if manager('warehouse');
       allow create: if manager('warehouse') && createRecord('관리 중')
         && request.resource.data.title == id && id.matches('[A-Z0-9_-]{1,64}');
@@ -100,6 +278,10 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['value', 'updatedAt', 'updatedBy']);
     }
     match /attendance/{id} {
+      allow create: if publicRecord(['근무 중','퇴근']) && request.resource.data.owner == 'public' && request.resource.data.createdAt == request.time && request.resource.data.status == ['근무 중','퇴근'][0];
+      allow update: if publicRecord(['근무 중','퇴근']) && request.resource.data.owner == resource.data.owner && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if publicWrite();
+      allow read: if publicRead();
       allow get: if active() && (id.matches(request.auth.uid + '_[0-9-]+') || manager('manager'));
       allow list: if active() && (mine(resource.data) || manager('manager'));
       allow create: if createRecord('근무 중') && id == request.auth.uid + '_' + request.resource.data.date

@@ -172,7 +172,7 @@ export function AttendanceSheet({ db, uid, employee, today, canManage, rows, loa
                   entry.date <= date && (entry.endDate || entry.date) >= date).map(entry => entry.title))] : [];
                 return <td key={day} data-muted={!weekday || undefined}>
                   {row ? <>
-                    {row.createdAt && <span className="block whitespace-nowrap text-xs font-semibold tabular-nums text-[#2457d6]">출 {time.format(row.createdAt.toDate())}</span>}
+                    {row.createdAt && <span className="block whitespace-nowrap text-xs font-semibold tabular-nums text-blue-700">출 {time.format(row.createdAt.toDate())}</span>}
                     <span className="block text-xs tabular-nums text-slate-600">
                       {row.status === '퇴근' && row.updatedAt ? '퇴 ' + time.format(row.updatedAt.toDate()) : row.status}
                     </span>
